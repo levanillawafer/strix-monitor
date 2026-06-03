@@ -1,0 +1,34 @@
+{
+  "green": {
+    "primary_color": "#00ff66",
+    "secondary_color": "#00ff66",
+    "background_color": "#001a0f",
+    "panel_background": "#002b1a",
+    "glow_color": "rgba(0, 255, 102, 0.35)",
+    "chart_fill_color": "rgba(0, 255, 102, 0.1)"
+  },
+  "amber": {
+    "primary_color": "#ffb86c",
+    "secondary_color": "#ffb86c",
+    "background_color": "#1a0f00",
+    "panel_background": "#2b1a00",
+    "glow_color": "rgba(255, 184, 108, 0.35)",
+    "chart_fill_color": "rgba(255, 184, 108, 0.1)"
+  },
+  "ice": {
+    "primary_color": "#8be9fd",
+    "secondary_color": "#8be9fd",
+    "background_color": "#001a1a",
+    "panel_background": "#002b2b",
+    "glow_color": "rgba(139, 233, 253, 0.35)",
+    "chart_fill_color": "rgba(139, 233, 253, 0.1)"
+  },
+  "galaxy": {
+    "primary_color": "#ae81ff",
+    "secondary_color": "#ae81ff",
+    "background_color": "#08050b",
+    "panel_background": "#0f0a15",
+    "glow_color": "rgba(174, 129, 255, 0.35)",
+    "chart_fill_color": "rgba(174, 129, 255, 0.1)"
+  }
+}

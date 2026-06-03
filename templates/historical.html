@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html style="--font-scale: {{ config.font_scale / 100 }};">
+<head>
+    <title>Strix.Monitor - History</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='{{ config.primary_color | replace('#', '%23') }}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z'/><path d='m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z'/><path d='M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0'/><path d='M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5'/></svg>">
+    <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='vendor/chartjs-adapter-date-fns.bundle.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='vendor/socket.io.min.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='terminal.css') }}">
+    {% if config.palette == 'custom' %}
+    <style>
+        [data-palette="custom"] {
+            --bg: {{ config.background_color }};
+            --bg-1: {{ config.panel_background }};
+            --bg-2: {{ config.background_color }};
+            --grid: {{ config.secondary_color }}40;
+            --chrome: {{ config.secondary_color }}b0;
+            --dim: {{ config.primary_color }}80;
+            --fg: {{ config.primary_color }};
+            --hot: {{ config.secondary_color }};
+            --glow-rgb: {{ glow_rgb_components }};
+        }
+    </style>
+    {% endif %}
+    
+    <script>
+        // Set up CSS vars for JS to use
+        window.CONFIG = {
+            primary_color: '{{ config.primary_color }}',
+            secondary_color: '{{ config.secondary_color }}',
+            glow_color: '{{ config.glow_color }}',
+            chart_fill_color: '{{ config.chart_fill_color }}',
+            background_color: '{{ config.background_color }}',
+            chart_timeframe: {{ config.chart_timeframe }},
+            db_sample_interval: {{ config.db_sample_interval }},
+            glow_opacity: {{ config.glow_opacity }},
+            glow_size: {{ config.glow_size }},
+            scanline_opacity: {{ config.scanline_opacity }},
+            scanline_size: {{ config.scanline_size }},
+            scanline_thickness: {{ config.scanline_thickness }},
+            override_theme_glow: {{ 'true' if config.override_theme_glow else 'false' }}
+        };
+        window.PALETTES = {{ palettes | tojson | safe }};
+    </script>
+</head>
+<body data-palette="{{ config.palette }}" style="--glow-rgb: {{ glow_rgb_components }};" data-scanlines="{{ 'on' if config.scanlines_enabled else 'off' }}" data-glow="{{ 'on' if config.glow_enabled else 'off' }}">
+    <div class="app">
+        <header class="app-header">
+            <div class="brand">
+                <span class="brand-mark">STRIX.MONITOR</span>
+                <span class="brand-version">v{{ version | default('0.6.7') }}</span>
+                <span class="brand-host">{{ hostname }}</span>
+            </div>
+            <nav class="header-center">
+                <a href="/" class="tab" style="text-decoration:none; color:inherit;">LIVE</a>
+                <button class="tab" data-active="true">HISTORY</button>
+            </nav>
+            <div class="header-right">
+                <span style="font-size: var(--t-xs); color: var(--dim);" id="tzBadge">(UTC)</span>
+                <button class="icon-btn" onclick="exportCSV()"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: text-bottom; margin-right: 4px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> EXPORT CSV</button>
+            </div>
+        </header>
+
+        <div class="history-sticky">
+            <div class="time-range">
+                <button class="time-range-btn active" onclick="selectTimeRange(1)">Last Hour</button>
+                <button class="time-range-btn" onclick="selectTimeRange(6)">6 Hours</button>
+                <button class="time-range-btn" onclick="selectTimeRange(24)">24 Hours</button>
+                <button class="time-range-btn" onclick="selectTimeRange(168)">7 Days</button>
+                <button class="time-range-btn" onclick="toggleCustomRange()" id="customToggleBtn">Custom</button>
+            </div>
+            <div class="custom-range" id="customRangeBar" style="display: none; align-items: center; gap: 10px; margin-top: 10px;">
+                <input type="datetime-local" class="terminal-input" id="customStart">
+                <span style="color: var(--dim)">-</span>
+                <input type="datetime-local" class="terminal-input" id="customEnd">
+                <button class="time-range-btn" style="border-color: var(--fg); color: var(--fg)" onclick="applyCustomRange()">Apply Custom Range</button>
+            </div>
+            <div class="data-info" id="dataInfo" style="font-size: var(--t-xs); color: var(--dim); margin-top: 10px;"></div>
+        </div>
+        
+        <main style="padding: 20px;">
+            <div class="container" style="max-width: 1400px; margin: 0 auto;">
+                
+                <div class="panel" style="margin-bottom: 30px;">
+                    <span class="corner-bl"></span><span class="corner-br"></span>
+                    <div class="panel-header">
+                        <div class="panel-title">GPU Utilization</div>
+                        <div class="panel-meta"><span class="chrome">HISTORICAL</span></div>
+                    </div>
+                    <div class="history-stats" id="gpuStats" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 15px;">
+                        <!-- Populated by JS -->
+                    </div>
+                    <div class="chart-wrap" style="height: 300px;">
+                        <canvas id="gpuChart"></canvas>
+                    </div>
+                </div>
+                
+                <div class="panel" style="margin-bottom: 30px;">
+                    <span class="corner-bl"></span><span class="corner-br"></span>
+                    <div class="panel-header">
+                        <div class="panel-title">Memory Usage</div>
+                        <div class="panel-meta"><span class="chrome">HISTORICAL</span></div>
+                    </div>
+                    <div class="history-stats" id="memStats" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 15px;"></div>
+                    <div class="chart-wrap" style="height: 300px;">
+                        <canvas id="memChart"></canvas>
+                    </div>
+                </div>
+                
+                <div class="panel" style="margin-bottom: 30px;">
+                    <span class="corner-bl"></span><span class="corner-br"></span>
+                    <div class="panel-header">
+                        <div class="panel-title">Temperature & Power</div>
+                        <div class="panel-meta"><span class="chrome">HISTORICAL</span></div>
+                    </div>
+                    <div class="history-stats" id="tempPowerStats" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 15px;"></div>
+                    <div class="chart-wrap" style="height: 300px;">
+                        <canvas id="tempPowerChart"></canvas>
+                    </div>
+                </div>
+                
+                <div class="panel" style="margin-bottom: 30px;">
+                    <span class="corner-bl"></span><span class="corner-br"></span>
+                    <div class="panel-header">
+                        <div class="panel-title">Network I/O</div>
+                        <div class="panel-meta"><span class="chrome">HISTORICAL</span></div>
+                    </div>
+                    <div class="history-stats" id="networkStats" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 15px;"></div>
+                    <div class="chart-wrap" style="height: 300px;">
+                        <canvas id="networkChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+    
+    <div class="loading-overlay" id="loadingIndicator" style="display: none; position: fixed; top:0; left:0; right:0; bottom:0; background: rgba(0,0,0,0.8); z-index: 9999; flex-direction: column; align-items: center; justify-content: center;">
+        <div style="font-size: var(--t-lg); letter-spacing: 2px;">LOADING DATA... <span class="cursor"></span></div>
+    </div>
+
+    <script>
+        // Color utilities
+        function cssColorToHex(cssVar) {
+            const style = getComputedStyle(document.body);
+            const val = style.getPropertyValue(cssVar).trim();
+            if (!val) return '#ffffff';
+            const temp = document.createElement('div');
+            temp.style.color = val;
+            document.body.appendChild(temp);
+            const rgb = getComputedStyle(temp).color;
+            document.body.removeChild(temp);
+            const match = rgb.match(/^rgb(?:a)?\((\d+),\s*(\d+),\s*(\d+)/);
+            if (!match) return val;
+            return '#' + [match[1], match[2], match[3]].map(x => parseInt(x).toString(16).padStart(2, '0')).join('');
+        }
+
+        function getThemeColor(cssVar, fallback) {
+            return cssColorToHex(cssVar) || fallback;
+        }
+
+        function getThemeColorWithAlpha(cssVar, alpha) {
+            const style = getComputedStyle(document.body);
+            const val = style.getPropertyValue(cssVar).trim();
+            if (!val) return `rgba(255, 255, 255, ${alpha})`;
+            if (val.startsWith('oklch(')) {
+                return val.replace(/\)$/, ` / ${alpha})`);
+            }
+            const hex = cssColorToHex(cssVar);
+            if (!hex || hex === '#ffffff') return `rgba(255, 255, 255, ${alpha})`;
+            const r = parseInt(hex.slice(1, 3), 16);
+            const g = parseInt(hex.slice(3, 5), 16);
+            const b = parseInt(hex.slice(5, 7), 16);
+            return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        }
+
+        const pinnedReadoutPlugin = {
+            id: 'pinnedReadout',
+            afterDatasetsDraw(chart) {
+                const { ctx, data, chartArea: { top, right, bottom }, scales: { y } } = chart;
+                chart.data.datasets.forEach((ds, i) => {
+                    const meta = chart.getDatasetMeta(i);
+                    if (!meta.visible || ds.data.length === 0) return;
+                    const lastVal = ds.data[ds.data.length - 1];
+                    if (lastVal == null) return;
+                    const yPx = y.getPixelForValue(lastVal);
+                    const label = typeof lastVal === 'number' ? lastVal.toFixed(1) : lastVal;
+                    ctx.save();
+                    ctx.setLineDash([3, 4]);
+                    ctx.strokeStyle = ds.borderColor;
+                    ctx.lineWidth = 1;
+                    ctx.beginPath(); ctx.moveTo(meta.data[meta.data.length-1].x, yPx); ctx.lineTo(right, yPx);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.fillStyle = ds.borderColor;
+                    ctx.shadowColor = ds.borderColor;
+                    ctx.shadowBlur = 8;
+                    ctx.beginPath(); ctx.arc(meta.data[meta.data.length-1].x, yPx, 4, 0, Math.PI*2); ctx.fill();
+                    ctx.shadowBlur = 0;
+                    ctx.font = "600 11px 'JetBrains Mono', monospace";
+                    const w = ctx.measureText(label).width + 10;
+                    ctx.fillStyle = '#000';
+                    ctx.fillRect(right - w - 2, yPx - 9, w + 2, 18);
+                    ctx.strokeStyle = ds.borderColor;
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(right - w - 2, yPx - 9, w + 2, 18);
+                    ctx.fillStyle = ds.borderColor;
+                    ctx.fillText(label, right - w + 3, yPx + 4);
+                    ctx.restore();
+                });
+            }
+        };
+
+        const crosshairPlugin = {
+            id: 'crosshair',
+            afterDatasetsDraw(chart) {
+                if (!chart._crosshairX) return;
+                const { ctx, chartArea: { top, bottom } } = chart;
+                ctx.save();
+                ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4, 4]);
+                ctx.beginPath(); ctx.moveTo(chart._crosshairX, top); ctx.lineTo(chart._crosshairX, bottom); ctx.stroke();
+                ctx.restore();
+            }
+        };
+        const glowLinePlugin = {
+            id: 'glowLine',
+            beforeDatasetDraw(chart, args) {
+                if (!document.body.dataset.glow || document.body.dataset.glow === 'off') return;
+                const ctx = chart.ctx;
+                ctx.save();
+                ctx.shadowBlur = 12;
+                ctx.shadowColor = args.meta.dataset.options.borderColor;
+            },
+            afterDatasetDraw(chart) {
+                if (!document.body.dataset.glow || document.body.dataset.glow === 'off') return;
+                chart.ctx.restore();
+            }
+        };
+        Chart.register(pinnedReadoutPlugin, crosshairPlugin, glowLinePlugin);
+
+        let currentStartTime = null;
+        let currentEndTime = null;
+        let currentHours = 1;
+        let charts = {};
+        let isLoading = false;
+        
+        function toggleCustomRange() {
+            const bar = document.getElementById('customRangeBar');
+            bar.style.display = bar.style.display === 'none' ? 'flex' : 'none';
+        }
+        
+        // Detect and display browser timezone
+        const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const timezoneOffset = new Date().getTimezoneOffset();
+        const offsetHours = -Math.floor(timezoneOffset / 60);
+        const offsetDisplay = `UTC${offsetHours >= 0 ? '+' : ''}${offsetHours}`;
+        
+        console.log(`Browser Timezone: ${browserTimezone} (${offsetDisplay})`);
+        
+        // Display timezone in the UI
+        document.addEventListener('DOMContentLoaded', () => {
+            const tzBadge = document.getElementById('tzBadge');
+            if (tzBadge) {
+                tzBadge.textContent = `(${browserTimezone})`;
+            }
+        });
+        
+        // Load saved time range from localStorage or default to 1 hour
+        function initializeTimeRange() {
+            const savedHours = localStorage.getItem('historyTimeRange');
+            const hours = savedHours ? parseInt(savedHours) : 1;
+            selectTimeRange(hours, true);
+        }
+        
+        function selectTimeRange(hours, isInitial = false) {
+            showLoading();
+            
+            // Update button states
+            document.querySelectorAll('.time-range-btn').forEach(btn => btn.classList.remove('active'));
+            
+            if (!isInitial && event && event.target) {
+                event.target.classList.add('active');
+            } else {
+                document.querySelectorAll('.time-range-btn').forEach(btn => {
+                    if (btn.onclick && btn.onclick.toString().includes(`selectTimeRange(${hours})`)) {
+                        btn.classList.add('active');
+                    }
+                });
+            }
+            
+            const end = new Date();
+            const start = new Date(end.getTime() - hours * 60 * 60 * 1000);
+            
+            currentEndTime = end;
+            currentStartTime = start;
+            currentHours = hours;
+            
+            localStorage.setItem('historyTimeRange', hours);
+            
+            debounce(loadHistoricalData, 300)();
+            startRefreshTimer();
+        }
+        
+        function applyCustomRange() {
+            const start = document.getElementById('customStart').value;
+            const end = document.getElementById('customEnd').value;
+            
+            if (!start || !end) {
+                alert('Please select both start and end times');
+                return;
+            }
+            
+            currentStartTime = new Date(start);
+            currentEndTime = new Date(end);
+            
+            const diffMs = currentEndTime - currentStartTime;
+            currentHours = diffMs / (1000 * 60 * 60);
+            
+            document.querySelectorAll('.time-range-btn').forEach(btn => btn.classList.remove('active'));
+            document.getElementById('customToggleBtn').classList.add('active');
+            stopRefreshTimer();
+            showLoading();
+            debounce(loadHistoricalData, 300)();
+        }
+        
+        function loadHistoricalData() {
+            const params = new URLSearchParams({
+                start: currentStartTime.toISOString(),
+                end: currentEndTime.toISOString()
+            });
+            
+            fetch(`/api/historical?${params}`)
+                .then(response => response.json())
+                .then(data => {
+                    hideLoading();
+                    if (data.error) {
+                        alert('Error: ' + data.error);
+                        return;
+                    }
+                    if (!data || data.length === 0) {
+                        showNoDataMessage();
+                        return;
+                    }
+                    
+                    // Show data info
+                    const hours = (currentEndTime - currentStartTime) / (1000 * 60 * 60);
+                    let expectedMax = data.length;
+                    if (hours > 24 && hours <= 168) expectedMax = 5000;
+                    else if (hours > 168) expectedMax = 8000;
+                    else if (hours > 6) expectedMax = 3000;
+                    
+                    updateDataInfo(data.length, data.length >= expectedMax && data.length > 1000);
+                    
+                    renderCharts(data);
+                    renderStats(data);
+                })
+                .catch(error => {
+                    hideLoading();
+                    console.error('Load error:', error);
+                    alert('Failed to load data: ' + error);
+                });
+        }
+        
+        function updateDataInfo(pointCount, decimated) {
+            const info = document.getElementById('dataInfo');
+            const icon = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: text-bottom; margin-right: 4px;"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>`;
+            if (decimated) {
+                info.innerHTML = `${icon} Displaying ${pointCount} optimized data points (decimated from larger dataset for performance)`;
+            } else {
+                info.innerHTML = `${icon} Displaying ${pointCount} data points`;
+            }
+        }
+        
+        function showLoading() {
+            isLoading = true;
+            document.getElementById('loadingIndicator').style.display = 'block';
+        }
+        
+        function hideLoading() {
+            isLoading = false;
+            document.getElementById('loadingIndicator').style.display = 'none';
+        }
+        
+        function showNoDataMessage() {
+            Object.values(charts).forEach(chart => chart.destroy());
+            charts = {};
+            
+            const message = `<div style="text-align: center; padding: 40px; color: {{ config.secondary_color }};">
+                <h3 style="margin-bottom: 10px; display: flex; align-items: center; justify-content: center; gap: 8px;">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    No Data Available
+                </h3>
+                <p>No metrics recorded for this time period yet.</p>
+                <p style="margin-top: 10px; font-size: 0.9em;">The monitor records data every 10 seconds.</p>
+                <p style="font-size: 0.9em;">Try selecting a longer time range or wait for more data to accumulate.</p>
+            </div>`;
+            
+            const chartIds = ['gpuChart', 'memChart', 'tempPowerChart', 'networkChart'];
+            chartIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (el && el.parentElement) {
+                    el.parentElement.innerHTML = message;
+                }
+            });
+            
+            const statsIds = ['gpuStats', 'memStats', 'tempPowerStats', 'networkStats'];
+            statsIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.innerHTML = '<div class="history-stat"><div class="history-stat-label">No data</div></div>';
+                }
+            });
+            
+            document.getElementById('dataInfo').textContent = '';
+        }
+        
+        function renderCharts(data) {
+            if (!data || data.length === 0) return;
+            
+            // Sort data chronologically by timestamp
+            data.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+            
+            // Deduplicate by timestamp, keeping the item with the highest GPU utilization to preserve spikes
+            const uniqueData = [];
+            const seen = {};
+            data.forEach(item => {
+                const ts = item.timestamp;
+                if (!seen[ts]) {
+                    seen[ts] = item;
+                    uniqueData.push(item);
+                } else {
+                    if ((item.gpu_utilization || 0) > (seen[ts].gpu_utilization || 0)) {
+                        const idx = uniqueData.indexOf(seen[ts]);
+                        if (idx !== -1) {
+                            seen[ts] = item;
+                            uniqueData[idx] = item;
+                        }
+                    }
+                }
+            });
+            data = uniqueData;
+
+            Object.values(charts).forEach(chart => chart.destroy());
+            charts = {};
+            
+            const chartContainers = [
+                { id: 'gpuChart', parent: document.querySelector('.panel:nth-of-type(2) .chart-container') },
+                { id: 'memChart', parent: document.querySelector('.panel:nth-of-type(3) .chart-container') },
+                { id: 'tempPowerChart', parent: document.querySelector('.panel:nth-of-type(4) .chart-container') },
+                { id: 'networkChart', parent: document.querySelector('.panel:nth-of-type(5) .chart-container') }
+            ];
+            
+            chartContainers.forEach(({id, parent}) => {
+                if (parent && !parent.querySelector('canvas')) {
+                    parent.innerHTML = `<canvas id="${id}"></canvas>`;
+                }
+            });
+            
+            const timestamps = data.map(d => new Date(d.timestamp));
+            
+            const currentPalette = document.body.dataset.palette || 'green';
+            let chartFill = 'rgba(0, 255, 102, 0.1)';
+            if (currentPalette === 'custom') {
+                chartFill = window.CONFIG.chart_fill_color || 'rgba(0, 255, 102, 0.1)';
+            } else if (window.PALETTES && window.PALETTES[currentPalette]) {
+                chartFill = window.PALETTES[currentPalette].chart_fill_color;
+            } else {
+                chartFill = getThemeColorWithAlpha('--fg', 0.1);
+            }
+            
+            // GPU Chart
+            charts.gpu = new Chart(document.getElementById('gpuChart'), {
+                type: 'line',
+                data: {
+                    labels: timestamps,
+                    datasets: [{
+                        label: 'GPU Utilization %',
+                        data: data.map(d => d.gpu_utilization),
+                        borderColor: getThemeColor('--fg', '#00ff00'),
+                        backgroundColor: chartFill,
+                        fill: true,
+                        tension: 0.4
+                    }]
+                },
+                options: getChartOptions(false, true)
+            });
+            charts.gpu.canvas.addEventListener('mousemove', e => { charts.gpu._crosshairX = e.offsetX; charts.gpu.draw(); });
+            charts.gpu.canvas.addEventListener('mouseleave', () => { charts.gpu._crosshairX = null; charts.gpu.draw(); });
+            
+            // Memory Chart
+            charts.memory = new Chart(document.getElementById('memChart'), {
+                type: 'line',
+                data: {
+                    labels: timestamps,
+                    datasets: [{
+                        label: 'Memory Used %',
+                        data: data.map(d => d.memory_percent),
+                        borderColor: getThemeColor('--hot', '#ffaa00'),
+                        backgroundColor: chartFill,
+                        fill: true,
+                        tension: 0.4
+                    }]
+                },
+                options: getChartOptions(false, true)
+            });
+            charts.memory.canvas.addEventListener('mousemove', e => { charts.memory._crosshairX = e.offsetX; charts.memory.draw(); });
+            charts.memory.canvas.addEventListener('mouseleave', () => { charts.memory._crosshairX = null; charts.memory.draw(); });
+            
+            // Temperature & Power Chart
+            charts.tempPower = new Chart(document.getElementById('tempPowerChart'), {
+                type: 'line',
+                data: {
+                    labels: timestamps,
+                    datasets: [
+                        {
+                            label: 'Temperature °C',
+                            data: data.map(d => d.gpu_temp),
+                            borderColor: '#ff8800',
+                            backgroundColor: 'rgba(255, 136, 0, 0.1)',
+                            fill: true,
+                            tension: 0.4
+                        },
+                        {
+                            label: 'Power (W)',
+                            data: data.map(d => d.gpu_power),
+                            borderColor: '#00ffff',
+                            fill: false,
+                            tension: 0.4,
+                            yAxisID: 'y1'
+                        }
+                    ]
+                },
+                options: getChartOptions(true)
+            });
+            charts.tempPower.canvas.addEventListener('mousemove', e => { charts.tempPower._crosshairX = e.offsetX; charts.tempPower.draw(); });
+            charts.tempPower.canvas.addEventListener('mouseleave', () => { charts.tempPower._crosshairX = null; charts.tempPower.draw(); });
+            
+            // Network Chart
+            charts.network = new Chart(document.getElementById('networkChart'), {
+                type: 'line',
+                data: {
+                    labels: timestamps,
+                    datasets: [
+                        {
+                            label: 'Upload (Mbps)',
+                            data: data.map(d => d.network_upload_mbps),
+                            borderColor: getThemeColor('--info', '#00aaff'),
+                            backgroundColor: 'rgba(0, 170, 255, 0.1)',
+                            fill: true,
+                            tension: 0.4
+                        },
+                        {
+                            label: 'Download (Mbps)',
+                            data: data.map(d => d.network_download_mbps),
+                            borderColor: getThemeColor('--hot', '#ffaa00'),
+                            fill: false,
+                            tension: 0.4
+                        }
+                    ]
+                },
+                options: getChartOptions()
+            });
+            charts.network.canvas.addEventListener('mousemove', e => { charts.network._crosshairX = e.offsetX; charts.network.draw(); });
+            charts.network.canvas.addEventListener('mouseleave', () => { charts.network._crosshairX = null; charts.network.draw(); });
+        }
+        
+        function getChartOptions(dualAxis = false, isPercentage = false) {
+            let timeConfig = {};
+            
+            if (currentHours <= 1) {
+                timeConfig = {
+                    unit: 'minute',
+                    stepSize: 5,
+                    displayFormats: { minute: 'HH:mm', hour: 'HH:mm' },
+                    tooltipFormat: 'PPpp'
+                };
+            } else if (currentHours <= 6) {
+                timeConfig = {
+                    unit: 'minute',
+                    stepSize: 30,
+                    displayFormats: { minute: 'HH:mm', hour: 'HH:mm' },
+                    tooltipFormat: 'PPpp'
+                };
+            } else if (currentHours <= 24) {
+                timeConfig = {
+                    unit: 'hour',
+                    stepSize: 1,
+                    displayFormats: { hour: 'HH:mm', day: 'MMM d' },
+                    tooltipFormat: 'PPpp'
+                };
+            } else if (currentHours <= 168) {
+                timeConfig = {
+                    unit: 'hour',
+                    stepSize: 12,
+                    displayFormats: { hour: 'MMM d HH:mm', day: 'MMM d' },
+                    tooltipFormat: 'PPpp'
+                };
+            } else {
+                timeConfig = {
+                    unit: 'day',
+                    stepSize: 1,
+                    displayFormats: { day: 'MMM d', week: 'MMM d', month: 'MMM yyyy' },
+                    tooltipFormat: 'PPpp'
+                };
+            }
+            
+            const options = {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: { duration: 0 },
+                interaction: { mode: 'index', intersect: false },
+                elements: {
+                    point: {
+                        radius: 0,
+                        hoverRadius: 6
+                    }
+                },
+                plugins: {
+                    legend: { display: true, labels: { color: getThemeColor('--fg', '#ffffff') } },
+                    tooltip: {
+                        mode: 'index',
+                        intersect: false,
+                        enabled: true,
+                        displayColors: true,
+                        callbacks: {
+                            title: function(context) {
+                                const date = new Date(context[0].parsed.x);
+                                return date.toLocaleString('en-US', {
+                                    year: 'numeric', month: 'short', day: 'numeric',
+                                    hour: '2-digit', minute: '2-digit', second: '2-digit',
+                                    timeZoneName: 'short'
+                                });
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        type: 'time',
+                        time: timeConfig,
+                        min: currentStartTime.valueOf(),
+                        max: currentEndTime.valueOf(),
+                        adapters: { date: { locale: undefined } },
+                        ticks: { 
+                            color: getThemeColor('--fg', '#ffffff'),
+                            maxRotation: 45,
+                            minRotation: 0,
+                            autoSkip: true,
+                            maxTicksLimit: 12
+                        },
+                        grid: { color: getThemeColor('--grid', 'rgba(255,255,255,0.1)') }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: getThemeColor('--fg', '#ffffff') },
+                        grid: { color: getThemeColor('--grid', 'rgba(255,255,255,0.1)') }
+                    }
+                }
+            };
+            
+            if (isPercentage) {
+                options.scales.y.max = 100;
+                options.scales.y.min = 0;
+            }
+            
+            if (dualAxis) {
+                options.scales.y1 = {
+                    type: 'linear',
+                    position: 'right',
+                    beginAtZero: true,
+                    ticks: { color: getThemeColor('--hot', '#ffaa00') },
+                    grid: { drawOnChartArea: false }
+                };
+            }
+            
+            return options;
+        }
+        
+        function renderStats(data) {
+            const stats = {
+                gpu: calculateStats(data, 'gpu_utilization'),
+                memory: calculateStats(data, 'memory_percent'),
+                temp: calculateStats(data, 'gpu_temp'),
+                power: calculateStats(data, 'gpu_power')
+            };
+            
+            document.getElementById('gpuStats').innerHTML = `
+                <div class="history-stat">
+                    <div class="history-stat-label">Current GPU Usage</div>
+                    <div class="history-stat-value">${stats.gpu.current?.toFixed(1) ?? 'N/A'}%</div>
+                </div>
+                <div class="history-stat">
+                    <div class="history-stat-label">Average GPU Usage</div>
+                    <div class="history-stat-value">${stats.gpu.avg?.toFixed(1) ?? 'N/A'}%</div>
+                </div>
+                <div class="history-stat">
+                    <div class="history-stat-label">Peak GPU Usage</div>
+                    <div class="history-stat-value">${stats.gpu.max?.toFixed(1) ?? 'N/A'}%</div>
+                </div>
+                <div class="history-stat">
+                    <div class="history-stat-label">Min GPU Usage</div>
+                    <div class="history-stat-value">${stats.gpu.min?.toFixed(1) ?? 'N/A'}%</div>
+                </div>
+            `;
+            
+            document.getElementById('memStats').innerHTML = `
+                <div class="history-stat">
+                    <div class="history-stat-label">Current Memory</div>
+                    <div class="history-stat-value">${stats.memory.current?.toFixed(1) ?? 'N/A'}%</div>
+                </div>
+                <div class="history-stat">
+                    <div class="history-stat-label">Average Memory</div>
+                    <div class="history-stat-value">${stats.memory.avg?.toFixed(1) ?? 'N/A'}%</div>
+                </div>
+                <div class="history-stat">
+                    <div class="history-stat-label">Peak Memory</div>
+                    <div class="history-stat-value">${stats.memory.max?.toFixed(1) ?? 'N/A'}%</div>
+                </div>
+                <div class="history-stat">
+                    <div class="history-stat-label">Min Memory</div>
+                    <div class="history-stat-value">${stats.memory.min?.toFixed(1) ?? 'N/A'}%</div>
+                </div>
+            `;
+            
+            document.getElementById('tempPowerStats').innerHTML = `
+                <div class="history-stat">
+                    <div class="history-stat-label">Current Temp</div>
+                    <div class="history-stat-value">${stats.temp.current?.toFixed(1) ?? 'N/A'}°C</div>
+                </div>
+                <div class="history-stat">
+                    <div class="history-stat-label">Average Temp</div>
+                    <div class="history-stat-value">${stats.temp.avg?.toFixed(1) ?? 'N/A'}°C</div>
+                </div>
+                <div class="history-stat">
+                    <div class="history-stat-label">Current Power</div>
+                    <div class="history-stat-value">${stats.power.current?.toFixed(1) ?? 'N/A'}W</div>
+                </div>
+                <div class="history-stat">
+                    <div class="history-stat-label">Average Power</div>
+                    <div class="history-stat-value">${stats.power.avg?.toFixed(1) ?? 'N/A'}W</div>
+                </div>
+            `;
+        }
+        
+        function calculateStats(data, field) {
+            const values = data.map(d => d[field]).filter(v => v != null);
+            if (values.length === 0) return { min: null, max: null, avg: null, current: null };
+            
+            return {
+                min: Math.min(...values),
+                max: Math.max(...values),
+                avg: values.reduce((a, b) => a + b, 0) / values.length,
+                current: values[values.length - 1]
+            };
+        }
+        
+        function exportCSV() {
+            const params = new URLSearchParams({
+                start: currentStartTime.toISOString(),
+                end: currentEndTime.toISOString()
+            });
+            window.location.href = `/api/export_csv?${params}`;
+        }
+        
+        function debounce(func, wait) {
+            let timeout;
+            return function executedFunction(...args) {
+                const later = () => {
+                    clearTimeout(timeout);
+                    func(...args);
+                };
+                clearTimeout(timeout);
+                timeout = setTimeout(later, wait);
+            };
+        }
+        
+        let refreshInterval = null;
+        
+        function startRefreshTimer() {
+            if (refreshInterval) clearInterval(refreshInterval);
+            
+            const intervalSec = window.CONFIG.chart_timeframe || 60;
+            console.log(`Starting history refresh timer: every ${intervalSec} seconds`);
+            
+            refreshInterval = setInterval(() => {
+                const customBar = document.getElementById('customRangeBar');
+                const isCustom = customBar && customBar.style.display !== 'none' && document.getElementById('customToggleBtn').classList.contains('active');
+                
+                if (!isCustom && !isLoading) {
+                    console.log('Auto-refreshing historical data...');
+                    const end = new Date();
+                    const start = new Date(end.getTime() - currentHours * 60 * 60 * 1000);
+                    currentEndTime = end;
+                    currentStartTime = start;
+                    loadHistoricalData();
+                }
+            }, intervalSec * 1000);
+        }
+        
+        function stopRefreshTimer() {
+            if (refreshInterval) {
+                clearInterval(refreshInterval);
+                refreshInterval = null;
+            }
+        }
+
+        // Socket.IO for live current statistics updates
+        const socket = io();
+        socket.on('connect', () => {
+            console.log('Connected to strix monitor WebSocket from History tab');
+        });
+        
+        socket.on('metrics_update', (data) => {
+            if (data) updateCurrentStats(data);
+        });
+        
+        function updateCurrentStats(data) {
+            const gpu = (data.gpus && data.gpus.length > 0) ? data.gpus[0] : null;
+            // Update GPU
+            if (gpu && gpu.gpu_utilization !== undefined) {
+                const gpuValEl = document.querySelector('#gpuStats .history-stat:nth-child(1) .history-stat-value');
+                if (gpuValEl) gpuValEl.textContent = Number(gpu.gpu_utilization).toFixed(1) + '%';
+            }
+            // Update Memory
+            if (data.memory && data.memory.used_percent !== undefined) {
+                const memValEl = document.querySelector('#memStats .history-stat:nth-child(1) .history-stat-value');
+                if (memValEl) memValEl.textContent = Number(data.memory.used_percent).toFixed(1) + '%';
+            }
+            // Update Temp
+            if (gpu && gpu.temp_celsius !== undefined) {
+                const tempValEl = document.querySelector('#tempPowerStats .history-stat:nth-child(1) .history-stat-value');
+                if (tempValEl) tempValEl.textContent = Number(gpu.temp_celsius).toFixed(1) + '°C';
+            }
+            // Update Power
+            if (gpu && gpu.power_watts !== undefined) {
+                const powerValEl = document.querySelector('#tempPowerStats .history-stat:nth-child(3) .history-stat-value');
+                if (powerValEl) powerValEl.textContent = Number(gpu.power_watts).toFixed(1) + 'W';
+            }
+        }
+
+        function updateCrtCssVariables() {
+            const root = document.documentElement;
+            const glowOpacity = window.CONFIG.glow_opacity !== undefined ? window.CONFIG.glow_opacity : 0.35;
+            const glowSize = window.CONFIG.glow_size !== undefined ? window.CONFIG.glow_size : 8;
+            const scanlineOpacity = window.CONFIG.scanline_opacity !== undefined ? window.CONFIG.scanline_opacity : 0.18;
+            const scanlineSize = window.CONFIG.scanline_size !== undefined ? window.CONFIG.scanline_size : 2;
+            const scanlineThickness = window.CONFIG.scanline_thickness !== undefined ? window.CONFIG.scanline_thickness : 1;
+            
+            root.style.setProperty('--glow-opacity', glowOpacity);
+            root.style.setProperty('--glow-size', glowSize + 'px');
+            root.style.setProperty('--scanline-density', scanlineSize + 'px');
+            root.style.setProperty('--scanline-thickness', scanlineThickness + 'px');
+            root.style.setProperty('--scanline-opacity', scanlineOpacity);
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            updateCrtCssVariables();
+            initializeTimeRange();
+            startRefreshTimer();
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+[Unit]
+Description=Strix Monitor Service
+After=network.target
+
+[Service]
+Type=simple
+# Replace 'youruser' with your actual Linux username
+User=youruser
+# Set to the path where you cloned the repository
+WorkingDirectory=/path/to/strix_monitor
+# Point to the python executable inside your virtual environment (venv)
+ExecStart=/path/to/strix_monitor/.venv/bin/python strix_monitor.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# Optional environment variables if needed:
+# Environment=STRIX_SECRET_KEY=your_secure_random_key_here
+
+[Install]
+WantedBy=multi-user.target
