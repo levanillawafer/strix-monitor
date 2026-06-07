@@ -1,8 +1,16 @@
-# Strix.Monitor
+<p align="center">
+  <img src="images/logo_alpha.png" alt="Logo" width="640">
+</p>
+
+---
 
 A web-based hardware monitor built for Linux systems with AMD GPUs — originally designed around the AMD Strix Halo APU, but works with Nvidia cards too. Real-time telemetry, a retro CRT terminal aesthetic, and built with SSD longevity in mind.
 
 Self-hosted, lightweight, and meant to run as a background service you can pull up from any browser on your LAN.
+
+<p align="center">
+  <img src="images/strix_monitor_live_green.png" alt="Dashboard" width="900">
+</p>
 
 ---
 
@@ -26,6 +34,10 @@ Self-hosted, lightweight, and meant to run as a background service you can pull 
 - **Hover crosshair** with a pinned readout label that locks to the right edge of each chart.
 - **Peak-preserving decimation**: Downsamples thousands of database points to ~2,000 for fast rendering without dropping hardware spikes.
 - CSV export for any time range.
+
+<p align="center">
+  <img src="images/strix_monitor_history_amber.png" alt="History" width="900">
+</p>
 
 ### Storage-Conscious Design
 - **Buffered writes**: Metrics are held in memory and flushed to SQLite in batches (configurable, default ~60s), keeping disk writes minimal.
