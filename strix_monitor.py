@@ -17,6 +17,15 @@ from datetime import datetime, timezone
 from flask import Flask, jsonify, request
 from flask_socketio import SocketIO
 
+# Strix.Monitor reads from sysfs (/sys) and procfs (/proc), which only exist on Linux.
+# Fail fast with a clear message rather than letting downstream imports throw a
+# confusing FileNotFoundError on Windows or macOS.
+if not sys.platform.startswith('linux'):
+    print("ERROR: Strix.Monitor requires Linux.", file=sys.stderr)
+    print(f"Detected platform: {sys.platform}", file=sys.stderr)
+    print("See README for platform support details.", file=sys.stderr)
+    sys.exit(1)
+
 # Import our modules
 from config import ConfigError, VERSION, get_cached_config, load_config, save_config
 from system_stats import (
