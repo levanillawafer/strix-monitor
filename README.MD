@@ -172,6 +172,13 @@ To upgrade a library, download the new release into `static/vendor/`, update the
 
 ---
 
+## Acknowledgments
+
+Developed iteratively with the help of AI, primarily Claude with additional input from local LLMs running on the same hardware this tool is meant to monitor. Architecture, design decisions, workflows are mine; AI tools accelerated the implementation and helped catch/solve issues through out the process.
+
+---
+
+
 ## License
 
 MIT — use it, modify it, make it yours.
