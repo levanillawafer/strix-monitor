@@ -26,7 +26,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Application version
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 
 # Config file path
 CONFIG_FILE = LOG_DIR / 'config.json'
