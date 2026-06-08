@@ -181,4 +181,4 @@ Developed iteratively with the help of AI, primarily Claude with additional inpu
 
 ## License
 
-MIT — use it, modify it, make it yours.
+[MIT](LICENSE) — see the LICENSE file for full text.
