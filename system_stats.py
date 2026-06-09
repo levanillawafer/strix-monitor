@@ -8,7 +8,10 @@ import os
 import re
 import glob
 import warnings
+import logging
 import psutil
+
+logger = logging.getLogger(__name__)
 
 try:
     with warnings.catch_warnings():
@@ -16,8 +19,19 @@ try:
         import pynvml
     pynvml.nvmlInit()
     NVIDIA_SUPPORT = True
-except Exception:
+    logger.info("NVIDIA GPU support initialized (NVML)")
+except ImportError:
     NVIDIA_SUPPORT = False
+    logger.info("NVIDIA GPU support unavailable: pynvml module not installed")
+except Exception as e:
+    NVIDIA_SUPPORT = False
+    # Distinguish NVMLError (expected: no NVIDIA GPU, driver mismatch, etc.)
+    # from anything genuinely unexpected.
+    err_type = type(e).__name__
+    if err_type.startswith('NVMLError'):
+        logger.info(f"NVIDIA GPU detection unavailable: {e}")
+    else:
+        logger.warning(f"Unexpected error initializing NVIDIA support: {err_type}: {e}")
 
 _cached_amd_cards = None
 _cached_cpu_name = None
@@ -202,8 +216,8 @@ def get_nvidia_metrics():
                 pass
                 
             gpus.append(metrics)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Error querying NVIDIA GPU metrics: {type(e).__name__}: {e}")
     return gpus
 
 def get_all_gpu_metrics():
