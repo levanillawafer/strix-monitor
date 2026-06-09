@@ -73,7 +73,7 @@ strix_monitor/
 
 ## Requirements
 
-- Linux (tested on Arch/CachyOS)
+- Linux (tested on Ubuntu & CachyOS)
 - Python 3.11+
 - AMD GPU with ROCm/AMDGPU driver **or** Nvidia GPU with `nvidia-smi`
 - A browser on the same machine or LAN
@@ -85,7 +85,7 @@ strix_monitor/
 ### 1. Clone
 
 ```bash
-git clone https://github.com/yourusername/strix_monitor.git
+git clone https://github.com/levanillawafer/strix-monitor.git
 cd strix_monitor
 ```
 
