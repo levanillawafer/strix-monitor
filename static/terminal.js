@@ -4,7 +4,11 @@ function escapeHtml(str) {
     return div.innerHTML;
 }
 
-const socket = io();
+const socket = io({
+    reconnectionDelay: 500,
+    reconnectionDelayMax: 2000,
+    timeout: 10000,
+});
 let maxDataPoints = window.CONFIG.chart_timeframe;
 
 socket.on('connect', () => {
@@ -373,13 +377,19 @@ function updateCharts(gpuUtil, memUtil) {
     }
 }
 
-// Force redraw when returning to the tab to ensure latest data is displayed
-document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-        if (typeof gpuChart !== 'undefined') gpuChart.update();
-        if (typeof memChart !== 'undefined') memChart.update();
-    }
-});
+// When returning to a long-hidden/frozen tab, the socket may be dead (server
+// dropped us on heartbeat timeout) and the chart canvases may have been collapsed
+// or discarded by the browser. .update() can't recover a lost canvas — .resize()
+// re-measures the container and rebuilds the backing store. So: reconnect + resize.
+function handleResume() {
+    if (document.hidden) return;
+    if (!socket.connected) socket.connect();
+    if (typeof gpuChart !== 'undefined') { gpuChart.resize(); gpuChart.update(); }
+    if (typeof memChart !== 'undefined') { memChart.resize(); memChart.update(); }
+}
+document.addEventListener('visibilitychange', handleResume);
+// Chrome can fully freeze a long-idle tab; 'resume' fires when it thaws.
+document.addEventListener('resume', handleResume);
 
 function updateProgressBar(barId, textId, percent) {
     const bar = document.getElementById(barId);
@@ -399,7 +409,7 @@ function updateProgressBar(barId, textId, percent) {
     }
 }
 
-socket.on('metrics_update', (data) => {
+function renderMetrics(data) {
     if (data.gpus && Array.isArray(data.gpus)) {
         const gpusContainer = document.getElementById('gpus-container');
         
@@ -639,6 +649,20 @@ socket.on('metrics_update', (data) => {
     updateCharts(primaryGpuUtil, data.memory.used_percent);
     
     document.getElementById('last-update').textContent = new Date().toLocaleTimeString();
+}
+
+// Coalesce incoming frames: a thaw-burst collapses to a single render of the
+// newest frame, so the heavy DOM/innerHTML work never jams the main thread.
+let latestMetrics = null, renderScheduled = false;
+socket.on('metrics_update', (data) => {
+    latestMetrics = data;
+    if (renderScheduled) return;
+    renderScheduled = true;
+    requestAnimationFrame(() => {
+        renderScheduled = false;
+        const d = latestMetrics; latestMetrics = null;
+        if (d) { try { renderMetrics(d); } catch (e) { console.error('renderMetrics failed:', e); } }
+    });
 });
 
 // Database toggle handling
@@ -1300,5 +1324,3 @@ function applyCustomTheme(e) {
     
     closeCustomThemeModal();
 }
-
-
