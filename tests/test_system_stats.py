@@ -38,3 +38,21 @@ def test_get_cpu_stats(mocker):
     assert stats['load_5min'] == 1.20
     assert stats['load_15min'] == 0.90
     assert stats['cores'] == [10.5, 20.0, 50.0, 99.9]
+
+def test_find_all_amdgpu_cards_does_not_cache_empty_result(mocker):
+    """An empty scan (e.g. service started before amdgpu loaded) must not be cached."""
+    import system_stats
+    mocker.patch.object(system_stats, "_cached_amd_cards", None)
+
+    glob_mock = mocker.patch("system_stats.glob.glob", return_value=[])
+    assert system_stats.find_all_amdgpu_cards() == []
+
+    # amdgpu finishes initializing: the next call must pick the card up.
+    glob_mock.return_value = ["/sys/class/drm/card1/device/vendor"]
+    mocker.patch("builtins.open", mocker.mock_open(read_data="0x1002\n"))
+    assert system_stats.find_all_amdgpu_cards() == ["/sys/class/drm/card1/device"]
+
+    # Once found, the result is cached and sysfs is not rescanned.
+    calls = glob_mock.call_count
+    assert system_stats.find_all_amdgpu_cards() == ["/sys/class/drm/card1/device"]
+    assert glob_mock.call_count == calls
