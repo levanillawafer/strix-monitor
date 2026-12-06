@@ -41,7 +41,10 @@ def find_all_amdgpu_cards():
     Find all AMD GPU card paths.
     """
     global _cached_amd_cards
-    if _cached_amd_cards is not None:
+    # Only trust a non-empty cache: at boot the service can start before
+    # amdgpu has created /sys/class/drm/card*, and caching [] would hide
+    # the GPU until the service is restarted.
+    if _cached_amd_cards:
         return _cached_amd_cards
         
     cards = []
